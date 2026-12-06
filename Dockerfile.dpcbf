@@ -1,0 +1,26 @@
+# The public Galactic desktop image supplies RViz and the ROS message toolchain.
+# The lab's existing Galactic ground-station image can also be used as BASE_IMAGE.
+ARG BASE_IMAGE=osrf/ros:galactic-desktop@sha256:7c69584d094eafd9ed386b5a9d3988d7a9191fb5f54c68476fa7c68a7c911c32
+FROM ${BASE_IMAGE}
+SHELL ["/bin/bash", "-c"]
+USER root
+RUN if ! command -v colcon >/dev/null || ! python3 -m pip --version >/dev/null || ! command -v git >/dev/null; then \
+      apt-get update && apt-get install -y --no-install-recommends \
+        git build-essential python3-colcon-common-extensions python3-pip qtbase5-dev && \
+      rm -rf /var/lib/apt/lists/*; fi
+COPY colcon_ws/src/dpcbf_controller/requirements-galactic.txt /tmp/dpcbf-requirements.txt
+RUN python3 -m pip install --no-cache-dir -r /tmp/dpcbf-requirements.txt
+ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JAX_PLATFORM_NAME=cpu
+ENV XLA_FLAGS="--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+WORKDIR /opt/dpcbf_ws
+COPY colcon_ws/src/px4_msgs src/px4_msgs
+COPY colcon_ws/src/dasc_ros_common/dasc_msgs src/dasc_msgs
+COPY colcon_ws/src/dasc_robot_gui src/dasc_robot_gui
+COPY docker/dpcbf /opt/dpcbf-dependencies
+RUN bash /opt/dpcbf-dependencies/prepare.sh /opt/dpcbf_ws/src && \
+    source /opt/ros/galactic/setup.bash && colcon build --packages-select px4_msgs dasc_msgs --executor sequential
+COPY colcon_ws/src/ground_station_launch src/ground_station_launch
+RUN source /opt/dpcbf_ws/install/setup.bash && colcon build --packages-select dasc_robot_gui ground_station_launch --executor sequential
+COPY colcon_ws/src/dpcbf_controller src/dpcbf_controller
+RUN source /opt/dpcbf_ws/install/setup.bash && colcon build --packages-select dpcbf_controller
+CMD ["bash", "-c", "source /opt/dpcbf_ws/install/setup.bash && ros2 launch dpcbf_controller experiment.launch.py"]

@@ -1,0 +1,49 @@
+dpcbf_controller:
+  ros__parameters:
+    vehicle_namespace: /px4_100
+    # Match Eware: the lab's existing commander owns flight-mode handling.
+    publish_offboard_mode: false
+    log_directory: /data/dpcbf
+    record_rollouts: true
+    state_timeout: 0.15
+    max_compute_time: 0.05
+    max_event_lateness: 0.005
+    yaw_enu: 0.0
+    frame_id: map
+    algorithm: dpcbf
+    # Match the PLCBF experiment telemetry and reference generator.
+    attitude_source: flatness
+    reference_mode: persistent
+    # DPCBF options (core/dpcbf.py DPCBFConfig; unknown keys are rejected). Defaults: alpha 2, walls on,
+    # every step from the measured state with omega from the previous prediction. wall_braking
+    # [1, 1, 0.5] m/s^2 (default PLCBF [2, 2, 1]) was the best of the 2026-12-02 sim sweep.
+    dpcbf_config_json: '{"wall_braking": [1.0, 1.0, 0.5]}'
+    # Match src/lab_sim/plcbf_scenario.py: concurrent reflecting spheres.
+    obstacle_count: 12
+    # At least six goals; keep random goals active for at least 75 s, then return.
+    first_goal_enu: [0.0, 0.0, 6.5]
+    final_goal_enu: [0.0, 0.0, 6.5]
+    goal_count: 6
+    minimum_mission_duration: 75.0
+    seed: 7 # Original script seed; -1 requests fresh randomness at each start.
+    obstacle_speed_range: [0.45, 0.90]
+    waypoint_tolerance: 0.35
+    waypoint_speed_tolerance: 0.5
+    waypoint_margin: 0.65
+    settle_speed: 0.08
+    settle_distance: 0.12
+    controller.dt: 0.05
+    controller.horizon: 1.5
+    controller.num_radial_policies: 18
+    controller.max_obstacles: 15
+    controller.acceleration_limits: [2.0, 2.0, 1.0]
+    # ENU metres, matching config/plcbf.toml's physical lab and .27 m inset.
+    # Verify this map and local-frame origin against the real lab before use.
+    controller.flight_lower: [-3.33, -4.53, 5.27]
+    controller.flight_upper: [2.13, 1.53, 7.73]
+    controller.bounce_lower: [-3.6, -4.8, 5.0]
+    controller.bounce_upper: [2.4, 1.8, 8.0]
+    controller.flight_polygon_json: '[[-3.6,-4.8],[0.0,-4.8],[2.4,-4.8],[2.4,0.0],[2.4,1.8],[0.0,1.8],[-3.6,1.8],[-3.4,-1.4]]'
+    controller.vehicle_radius: 0.15
+    controller.safety_margin: 0.12
+    controller.target_speed: 0.8

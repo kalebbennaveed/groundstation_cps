@@ -1,0 +1,22 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 74bab88..f026f85 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -37,7 +37,7 @@ set(PX4_MSGS
+   # "msg/DebugVect.msg"
+   # "msg/FailsafeFlags.msg"
+   # "msg/ObstacleDistance.msg"
+-  # "msg/OffboardControlMode.msg"
++  "msg/OffboardControlMode.msg"
+   # "msg/OnboardComputerStatus.msg"
+   "msg/ParameterReq.msg"
+   "msg/ParameterRes.msg"
+@@ -50,7 +50,7 @@ set(PX4_MSGS
+   "msg/TrajectorySetpoint.msg"
+   # "msg/TrajectoryWaypoint.msg"
+   # "msg/VehicleAngularVelocity.msg"
+-  # "msg/VehicleAttitude.msg"
++  "msg/VehicleAttitude.msg"
+   # "msg/VehicleAttitudeSetpoint.msg"
+   "msg/VehicleCommand.msg"
+   "msg/VehicleControlMode.msg"

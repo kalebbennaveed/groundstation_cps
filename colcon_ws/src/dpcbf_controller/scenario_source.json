@@ -1,0 +1,14 @@
+{
+  "source_repository": "lab-experiment-sim-starter",
+  "source_commit": "d7a0db46d2cb580f705ba34c6dc04f087836d042",
+  "source_path": "src/lab_sim/plcbf_scenario.py",
+  "source_sha256": "5c51f031e80e5b1f58c628f778f465199277236348391f9b9d9d4f1a889a240a",
+  "adaptation": "The four definitions are verbatim; only imports adapted. Finite goal count and terminal hover are separate in experiment.py.",
+  "vendored_sha256": "2c8088990b2ad5ad60b3b99d517126bd0db6fdd7a500469657a1615985761122",
+  "definitions": {
+    "PLCBFScenarioConfig": "7ce255a5d7b0e833ba902eb644594b31a53566bac39791ad24bf2680576ede67",
+    "initial_case": "a40e00c17eb6c783f4fef88bbfdd5428bc3c877498a58e15b5deaf7640594594",
+    "Waypoints": "1549e595c65a55b6c8d3744159ff485249874c8c72946fed4489d63199042d04",
+    "_flight_clearance": "243ecc55aeacceda825545c0a1ba10482ad29895ff5cb16edccb0e2a83cde6b3"
+  }
+}

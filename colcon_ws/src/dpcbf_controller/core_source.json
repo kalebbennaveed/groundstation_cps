@@ -1,0 +1,102 @@
+{
+  "source_repository": "lab-experiment-sim-starter",
+  "source_commit": "d7a0db46d2cb580f705ba34c6dc04f087836d042",
+  "source_root": "ros2/plcbf_ros/plcbf_ros",
+  "adaptation": "Postponed annotations for Python 3.8. Explicit reversible host-admission patch permits disabling the terminal settling threshold; all numerical kernels and other source files are unchanged.",
+  "files": {
+    "core/affine_plcbf.py": {
+      "source_sha256": "5ae9857e4a27ed8b92ef787da07a588de72f00ef713c899623652d717a1b50dc",
+      "vendored_sha256": "47d76dac2afc4e837b5f65bd7f27c4683c703c531a94a6c906440eddf0b5cee4",
+      "host_admission_patch": [
+        {
+          "source": "*, virtual_obstacles=False):",
+          "adapted": "*, virtual_obstacles=False, require_terminal_settling=True):"
+        },
+        {
+          "source": "        physical/reference-wall and stopping/settling check, and never changes",
+          "adapted": "        physical/reference-wall and stopping check, and never changes"
+        },
+        {
+          "source": "        is stop, selected policy, QP, then committed continuation.",
+          "adapted": "        is stop, selected policy, QP, then committed continuation.\n\n        The ROS adapter disables only the terminal settling threshold. Rollout\n        geometry, dynamics, policies, QP and all clearance checks are unchanged;\n        the terminal settling margin remains available as a diagnostic."
+        },
+        {
+          "source": "        started = time.perf_counter()\n        z, goal, obs, present = self._inputs(state, goal, obstacles, mask)",
+          "adapted": "        if not isinstance(require_terminal_settling, (bool, np.bool_)):\n            raise ValueError(\"require_terminal_settling must be an explicit boolean\")\n        clearance_columns = [1, 2, 3, 4] if require_terminal_settling else [1, 2, 3]\n        recovery_columns = [2, 3, 4, 6] if require_terminal_settling else [2, 3, 6]\n        started = time.perf_counter()\n        z, goal, obs, present = self._inputs(state, goal, obstacles, mask)"
+        },
+        {
+          "source": "np.min(checks[0, 1:5])",
+          "adapted": "np.min(checks[0, clearance_columns])"
+        },
+        {
+          "source": "np.min(checks[:, 1:5], axis=1)",
+          "adapted": "np.min(checks[:, clearance_columns], axis=1)"
+        },
+        {
+          "source": "np.min(checks[:, [2, 3, 4, 6]], axis=1)",
+          "adapted": "np.min(checks[:, recovery_columns], axis=1)"
+        },
+        {
+          "source": "if (not accepted and not recovery and virtual_obstacles and np.any(present)",
+          "adapted": "if (require_terminal_settling and not accepted and not recovery and virtual_obstacles and np.any(present)"
+        },
+        {
+          "source": "        detail = dict(accepted=accepted, candidate=labels[chosen] if accepted or recovery else None,",
+          "adapted": "        detail = dict(accepted=accepted, terminal_settling_required=bool(require_terminal_settling),\n                      candidate=labels[chosen] if accepted or recovery else None,"
+        }
+      ]
+    },
+    "core/reference.py": {
+      "source_sha256": "c404618ddd569360e197917b46bb0b883efabdbe4f2793a6ee281ec91f0fed08",
+      "vendored_sha256": "2eb0442550c0b56873787b608ca36c6f48787752121776adbee396f6f5384036"
+    },
+    "core/bounds.py": {
+      "source_sha256": "9c7d2f7d84572e960a0b25d0f5cbf10192f2d570bc41d341b8ccb46b7791a69a",
+      "vendored_sha256": "abb90ddda0be617892ca1d283e8904fa58b4be42b6c55722a7fb0f6a6bf8fcda"
+    },
+    "core/config.py": {
+      "source_sha256": "f6c09cf94a5d905a6d5cb6ae2756f45441a776be4870b12698e3595088035bb4",
+      "vendored_sha256": "43137112b4882fc9a7c9fb36a78f10c9401763b66fa7e5e69149854703a4e87e"
+    },
+    "core/controller.py": {
+      "source_sha256": "19fb37f520e725b38a1c25929ca77a529dc8a6eeeed5f0ea73536a39bfe34419",
+      "vendored_sha256": "f1d1e02224e14c4d756cb0b5b6ec17245286fa57d3caa276ed5d420fefec5ada"
+    },
+    "core/dynamics.py": {
+      "source_sha256": "9c12e144e627a1b3e5e3a3a998475295c45fa64a97fe16ca496a822e91ddd477",
+      "vendored_sha256": "70b77d805a2a8839e30ae9a14e3b8d035161164ec0b4ecb37c94d42728576357"
+    },
+    "core/plcbf.py": {
+      "source_sha256": "38ed0c94a9d6e53a86829ef4187c8c7e12542467e18be4a19ad43c73d970235f",
+      "vendored_sha256": "8a19a6acfd37425650e1105d0eebc3e80678e1c2d4dc02a7ad67f808b3adae61"
+    },
+    "core/types.py": {
+      "source_sha256": "df29dd0211f48820d98f50e2d377588aa065006d624864b1f41cb2988bee4866",
+      "vendored_sha256": "736fd5166b396d4a8c534c919a21c3f03336c536488780ae7576d848dcdd7dcd"
+    },
+    "core/flatness.py": {
+      "source_sha256": "5092aa74d9ccd9a6c3400ad178c9d1d719fe972517208e2e46e7a7e7189269e5",
+      "vendored_sha256": "e8fe145d021b4fdfe4771fd47a25a1a6c538022c2fd549db6b85d6c0193bda93"
+    },
+    "observer.py": {
+      "source_sha256": "d65c05ebc0600ae86fa31e077df2c7c771a6b6458f45165bc980b19fa03f04f2",
+      "vendored_sha256": "a4a66ae585795cac432828a0b7e39b7bda54a08012e7bbf2313f928193c6da35"
+    },
+    "reconstruction.py": {
+      "source_sha256": "9b7819e465785b8fcfc55eba9a46d6b6e7be4f290556d171aca1d0d21efe06d8",
+      "vendored_sha256": "813a6c5867d74071a0ed8f1ea0e029fc1c0847ff4da2ef1c99b70739dda3882f"
+    },
+    "core/dpcbf.py": {
+      "source_sha256": "e7bd1745c377aead8e6b5c673f98407a788beb06bcb7a9b3962502333a4ac030",
+      "vendored_sha256": "473a715c0a3f6c3d85273f7bc539ace1f233ac0aef8346a8378b4d89c5cfae2b",
+      "note": "DPCBF-QP (rotor formulation), copied byte-for-byte from ros2/plcbf_ros/plcbf_ros/core/dpcbf.py (dpcbf branch, 2026-12-03: wall rows, Vicon p/v/R + model omega). The source already starts with the postponed-annotations line, so vendored == source; source_sha256 follows this manifest's convention (file without its first line)."
+    }
+  },
+  "flight_source": {
+    "repository": "https://github.com/kalebbennaveed/lab-experiment-sim-starter",
+    "branch": "dpcbf",
+    "commit": "346e01578e6bef081c8abd50a1613eeede2f3115",
+    "package": "ros2/plcbf_controller",
+    "solver": "ros2/plcbf_ros/plcbf_ros/core/dpcbf.py"
+  }
+}

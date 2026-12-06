@@ -26,11 +26,11 @@ def generate_launch_description():
 
     # launch rviz with the teleop panel configuration
     config0_name = "meSch.rviz"
-    config0_path = "/root/colcon_ws/src/ground_station_launch/config/" + config0_name
+    config0_path = os.path.join(get_package_share_directory('ground_station_launch'), 'config', config0_name)
 
 
     config1_name = "teleop.rviz"
-    config1_path = "/root/colcon_ws/src/ground_station_launch/config/" + config1_name
+    config1_path = os.path.join(get_package_share_directory('ground_station_launch'), 'config', config1_name)
     # config2_name = "groundstation_mapping.rviz"
     # config2_path = "/root/colcon_ws/src/ground_station_launch/config/" + config2_name
     global_frame = LaunchConfiguration('global_frame', default='vicon/world')
@@ -131,6 +131,5 @@ def generate_launch_description():
         # esdf_splitter,
         # video_viewer,
         ])
-
 
 

@@ -1,0 +1,11 @@
+# Last CPU JAX series supporting Galactic's Python 3.8.
+--find-links https://storage.googleapis.com/jax-releases/jax_releases.html
+# Galactic colcon imports setuptools.extern, removed in newer setuptools.
+setuptools==65.5.1
+importlib-metadata==8.5.0
+numpy==1.24.4
+scipy==1.10.1
+jax==0.4.13
+jaxlib==0.4.13
+ml-dtypes==0.2.0
+pytest==7.4.4

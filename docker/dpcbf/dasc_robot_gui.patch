@@ -1,0 +1,399 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d26be71..f4ee4df 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -73,6 +73,11 @@ ament_export_dependencies(
+   sensor_msgs)
+ 
+ if(BUILD_TESTING)
++  find_package(ament_cmake_gtest REQUIRED)
++  find_package(Qt5 REQUIRED COMPONENTS Test)
++  ament_add_gtest(test_plcbf_start_button test/test_plcbf_start_button.cpp)
++  target_link_libraries(test_plcbf_start_button ${PROJECT_NAME} Qt5::Widgets Qt5::Test)
++  ament_target_dependencies(test_plcbf_start_button rclcpp rviz_common px4_msgs dasc_msgs)
+   find_package(ament_lint_auto REQUIRED)
+   ament_lint_auto_find_test_dependencies()
+ endif()
+diff --git a/package.xml b/package.xml
+index d0b18f3..4503cf2 100644
+--- a/package.xml
++++ b/package.xml
+@@ -27,6 +27,7 @@
+   <exec_depend>libqt5-widgets</exec_depend>
+ 
+   <test_depend>ament_lint_auto</test_depend>
++  <test_depend>ament_cmake_gtest</test_depend>
+   <test_depend>ament_lint_common</test_depend>
+ 
+   <export>
+diff --git a/src/meSch_panel.cpp b/src/meSch_panel.cpp
+index bd0fe36..7974811 100644
+--- a/src/meSch_panel.cpp
++++ b/src/meSch_panel.cpp
+@@ -135,6 +135,7 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
+     });
+ 
+     connect(start_sim_button_, &QPushButton::clicked, this, [this]() {
++        PublishPlcbfCommand(false);
+         mode = Mode::SIMSTART;
+         mode_label_->setText("mode: SIMSTART");
+         start_mis_button_->setDisabled(true);
+@@ -142,12 +143,15 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
+     });
+ 
+     connect(stop_sim_button_, &QPushButton::clicked, this, [this]() {
++        PublishPlcbfCommand(false);
+         mode = Mode::STOPPED;
+         mode_label_->setText("mode: STOPPED");
+         start_sim_button_->setDisabled(false);
+     });
+ 
+     connect(start_mis_button_, &QPushButton::clicked, this, [this]() {
++        // One event per real button click. Preview and timer heartbeats cannot start PLCBF.
++        PublishPlcbfCommand(true);
+         mode = Mode::STARTED;
+         mode_label_->setText("mode: STARTED");
+         start_mis_button_->setDisabled(true); // Disable the mission start button
+@@ -156,18 +160,21 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
+     });
+ 
+     connect(stop_mis_button_, &QPushButton::clicked, this, [this]() {
++        PublishPlcbfCommand(false);
+         mode = Mode::STOPPED;
+         mode_label_->setText("mode: STOPPED");
+     });
+ 
+ 
+     connect(land_button_, &QPushButton::clicked, this, [this]() {
++        PublishPlcbfCommand(false);
+         ExecuteLanding(px4_msgs::msg::CommanderSetState::STATE_LAND);
+         mode_label_->setText("mode: GROUNDED");
+         mode = Mode::GROUNDED;
+     });
+ 
+     connect(disarm_button_, &QPushButton::clicked, this, [this]() {
++        PublishPlcbfCommand(false);
+         this->all_commander_set_state(px4_msgs::msg::CommanderSetState::STATE_DISARMED);
+         mode = Mode::GROUNDED;
+         mode_label_->setText("mode: GROUNDED");
+@@ -222,6 +229,14 @@ void meSchPanel::timer_callback() {
+                 start_sim_button_->setDisabled(true);
+                 stop_sim_button_->setDisabled(true); 
+             }
++        }else if (robot_num_int_ == 1){
++            if (robot_1_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD){
++                // change the mode to offboard
++                mode = Mode::OFFBOARD;
++                mode_label_->setText("mode: OFFBOARD");
++                // Enable the mission button
++                start_mis_button_->setDisabled(false);
++            }            
+         }else if (robot_num_int_ == 3){
+             if (robot_1_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD
+                 && robot_2_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD
+@@ -277,7 +292,7 @@ void meSchPanel::timer_callback() {
+     return;
+   }
+ 
+-  // Stop the mission and land immediately
++  // Stop the mission and 
+   if (mode == Mode::STOPPED) {
+     meSch_mission_status_msg.mission_start = false;
+     meSch_mission_status_msg.mission_quit = true;
+@@ -308,7 +323,9 @@ void meSchPanel::UpdateRobotNumber(){
+     // Clear the old names
+     robot_names_.clear();
+ 
+-    if (robot_num_int_ == 2){
++    if (robot_num_int_ == 1){
++        robot_names_.push_back(robot_1_name_);
++    } else if (robot_num_int_ == 2){
+         robot_names_.push_back(robot_1_name_);
+         robot_names_.push_back(robot_2_name_);
+     } else if (robot_num_int_ == 3) {
+@@ -324,17 +341,17 @@ void meSchPanel::ExecuteLanding(uint8_t new_state){
+     msg.new_state = new_state;
+ 
+     // now land whichever robot is currently in the offboard mode
+-    if (robot_1_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD){
++    if (r1_commander_set_state_pub_ && robot_1_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD){
+         r1_commander_set_state_pub_->publish(msg);
+     }
+ 
+     // now land whichever robot is currently in the offboard mode
+-    if (robot_2_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD){
++    if (r2_commander_set_state_pub_ && robot_2_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD){
+         r2_commander_set_state_pub_->publish(msg);
+     }
+ 
+     // now land whichever robot is currently in the offboard mode
+-    if (robot_3_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD){
++    if (r3_commander_set_state_pub_ && robot_3_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD){
+         r3_commander_set_state_pub_->publish(msg);
+     }
+ 
+@@ -359,15 +376,23 @@ void meSchPanel::UpdateTopic(){
+         meSch_mission_status_pub_ = node_->create_publisher<dasc_msgs::msg::MeschMissionStatus>(
+             "/px4/gs/mesch_mission_status", 1);
+ 
++        // Volatile commands are not replayed to a node started after the click.
++        if (!plcbf_mission_command_pub_) {
++            plcbf_mission_command_pub_ = node_->create_publisher<dasc_msgs::msg::MeschMissionStatus>(
++                "/px4/gs/plcbf_mission_command", rclcpp::QoS(1).reliable().durability_volatile());
++        }
++
+ 
+         // create publishers
+         r1_commander_set_state_pub_ =
+             node_->create_publisher<px4_msgs::msg::CommanderSetState>(
+                 robot_names_[0].toStdString() + "/fmu/in/commander_set_state", 1);
+ 
+-        r2_commander_set_state_pub_ =
++        if (robot_num_int_ >= 2) {
++          r2_commander_set_state_pub_ =
+             node_->create_publisher<px4_msgs::msg::CommanderSetState>(
+                 robot_names_[1].toStdString() + "/fmu/in/commander_set_state", 1);
++        }
+ 
+         if (robot_num_int_ == 3) {
+             r3_commander_set_state_pub_ =
+@@ -395,7 +420,7 @@ void meSchPanel::UpdateTopic(){
+         auto qos = rclcpp::QoS(rclcpp::QoSInitialization(qos_profile.history, 5),
+                                 qos_profile);
+         
+-        if (robot_num_int_ == 2){
++        if (robot_num_int_ == 1 || robot_num_int_ == 2){
+             
+             // First robot sub
+             auto new_topic = robot_names_[0].toStdString() + "/fmu/out/commander_status";
+@@ -406,12 +431,14 @@ void meSchPanel::UpdateTopic(){
+                     std::bind(&meSchPanel::robot_1_commander_status_cb, this, _1));
+ 
+             // Second robot sub
++            if (robot_num_int_ == 2) {
+             new_topic = robot_names_[1].toStdString() + "/fmu/out/commander_status";
+             std::cout << "Subscribing to: " << new_topic << std::endl;
+             r2_commander_status_sub_ =
+                 node_->create_subscription<px4_msgs::msg::CommanderStatus>(
+                     new_topic, qos,
+                     std::bind(&meSchPanel::robot_2_commander_status_cb, this, _1));
++            }
+ 
+         } else if (robot_num_int_ == 3){
+                 // First robot sub
+@@ -453,6 +480,14 @@ void meSchPanel::UpdateTopic(){
+ 
+ void meSchPanel::ResetTopics(){
+ 
++    PublishPlcbfCommand(false);
++    // Keep the command publisher alive so reinitialization does not drop its stop.
++    r1_commander_status_sub_.reset();
++    r2_commander_status_sub_.reset();
++    r3_commander_status_sub_.reset();
++    last_timestamp_commander_status_ = 0;
++    robot_1_commander_status_ = robot_2_commander_status_ = robot_3_commander_status_ = 0;
++
+     // Reset the topics if they are already not null
+ 
+     // Mission status pub
+@@ -477,11 +512,19 @@ void meSchPanel::ResetTopics(){
+     r2_commander_set_state_pub_.reset();
+     }  
+ 
+-    if (robot_num_int_ == 3) {
+         if (r3_commander_set_state_pub_ != NULL) {
+             r3_commander_set_state_pub_.reset();
+         } 
++}
++
++void meSchPanel::PublishPlcbfCommand(bool start) {
++    if (!plcbf_mission_command_pub_) {
++        return;
+     }
++    dasc_msgs::msg::MeschMissionStatus command;
++    command.mission_start = start;
++    command.mission_quit = !start;
++    plcbf_mission_command_pub_->publish(command);
+ }
+ 
+ void meSchPanel::robot_1_commander_status_cb(
+@@ -577,9 +620,9 @@ void meSchPanel::all_commander_set_state(uint8_t new_state) {
+     px4_msgs::msg::CommanderSetState msg;
+     msg.new_state = new_state;
+ 
+-    r1_commander_set_state_pub_->publish(msg);
+-    r2_commander_set_state_pub_->publish(msg);
+-    r3_commander_set_state_pub_->publish(msg);
++    if (r1_commander_set_state_pub_) r1_commander_set_state_pub_->publish(msg);
++    if (r2_commander_set_state_pub_) r2_commander_set_state_pub_->publish(msg);
++    if (r3_commander_set_state_pub_) r3_commander_set_state_pub_->publish(msg);
+ }
+ 
+ // Save all configuration data from this panel to the given
+diff --git a/src/meSch_panel.hpp b/src/meSch_panel.hpp
+index 3969c5a..f51c053 100644
+--- a/src/meSch_panel.hpp
++++ b/src/meSch_panel.hpp
+@@ -101,6 +101,7 @@ protected Q_SLOTS:
+     void UpdateTopic();
+     
+     void ResetTopics();
++    void PublishPlcbfCommand(bool start);
+ 
+     void robot_1_commander_status_cb(const px4_msgs::msg::CommanderStatus::SharedPtr msg);
+     void robot_2_commander_status_cb(const px4_msgs::msg::CommanderStatus::SharedPtr msg);
+@@ -130,13 +131,14 @@ protected:
+     std::shared_ptr<rclcpp::Node> node_;
+ 
+     rclcpp::Publisher<dasc_msgs::msg::MeschMissionStatus>::SharedPtr meSch_mission_status_pub_;
++    rclcpp::Publisher<dasc_msgs::msg::MeschMissionStatus>::SharedPtr plcbf_mission_command_pub_;
+     rclcpp::Publisher<px4_msgs::msg::CommanderSetState>::SharedPtr r1_commander_set_state_pub_, r2_commander_set_state_pub_, r3_commander_set_state_pub_; // Shared variable for defining this pub
+     rclcpp::Subscription<px4_msgs::msg::CommanderStatus>::SharedPtr r1_commander_status_sub_, r2_commander_status_sub_, r3_commander_status_sub_;    // Shared variable for defining this sub
+     std::vector<rclcpp::Publisher<px4_msgs::msg::CommanderSetState>::SharedPtr> commander_set_state_pub_vec_;
+         
+     uint64_t last_timestamp_commander_status_ = 0;
+-    int robot_num_int_;
+-    uint8_t robot_1_commander_status_, robot_2_commander_status_, robot_3_commander_status_;
++    int robot_num_int_ = 0;
++    uint8_t robot_1_commander_status_ = 0, robot_2_commander_status_ = 0, robot_3_commander_status_ = 0;
+ 
+     enum Mode {GROUNDED, TOPICS_INIT, OFFBOARD, STOPPED, STARTED, SIMSTART};
+ 
+diff --git a/test/test_plcbf_start_button.cpp b/test/test_plcbf_start_button.cpp
+new file mode 100644
+index 0000000..ccd46d7
+--- /dev/null
++++ b/test/test_plcbf_start_button.cpp
+@@ -0,0 +1,132 @@
++// Exercise the actual RViz panel's Qt buttons over isolated, real DDS.
++#include "../src/meSch_panel.hpp"
++#include <gtest/gtest.h>
++#include <QApplication>
++#include <QtTest/QTest>
++#include <chrono>
++#include <functional>
++#include <thread>
++#include <vector>
++
++using Mission = dasc_msgs::msg::MeschMissionStatus;
++using Commander = px4_msgs::msg::CommanderStatus;
++
++class Panel : public dasc_robot_gui::meSchPanel {
++public:
++  void configure(int robots) {
++    robot_1_editor_->setText("px4_100"); UpdateRobot1Name();
++    robot_2_editor_->setText("px4_101"); UpdateRobot2Name();
++    robot_3_editor_->setText("px4_102"); UpdateRobot3Name();
++    robot_num_editor_->setText(QString::number(robots)); UpdateRobotNumber();
++  }
++};
++
++class StartButton : public testing::TestWithParam<int> {
++protected:
++  std::unique_ptr<Panel> panel;
++  rclcpp::Node::SharedPtr peer;
++  rclcpp::Subscription<Mission>::SharedPtr commands_sub, legacy_sub;
++  std::vector<rclcpp::Publisher<Commander>::SharedPtr> status_pubs;
++  std::vector<Mission> commands, legacy;
++  uint8_t state = Commander::STATE_DISARMED;
++
++  void SetUp() override {
++    rclcpp::init(0, nullptr);
++    peer = std::make_shared<rclcpp::Node>("gui_button_test");
++    commands_sub = peer->create_subscription<Mission>("/px4/gs/plcbf_mission_command", 10,
++      [this](Mission::SharedPtr msg) { commands.push_back(*msg); });
++    legacy_sub = peer->create_subscription<Mission>("/px4/gs/mesch_mission_status", 10,
++      [this](Mission::SharedPtr msg) { legacy.push_back(*msg); });
++    for (int i = 0; i < GetParam(); ++i) {
++      status_pubs.push_back(peer->create_publisher<Commander>(
++        "/px4_" + std::to_string(100+i) + "/fmu/out/commander_status", rclcpp::SensorDataQoS()));
++    }
++    panel = std::make_unique<Panel>();
++    panel->configure(GetParam());
++    panel->show();
++  }
++
++  void TearDown() override {
++    panel.reset();
++    commands_sub.reset(); legacy_sub.reset(); status_pubs.clear(); peer.reset();
++    rclcpp::shutdown();
++  }
++
++  QPushButton *button(const QString &text) {
++    for (auto *b : panel->findChildren<QPushButton *>()) if (b->text() == text) return b;
++    throw std::runtime_error("Missing GUI button: " + text.toStdString());
++  }
++  void click(const QString &text) { QTest::mouseClick(button(text), Qt::LeftButton); }
++  void pump(double seconds) {
++    auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
++    while (std::chrono::steady_clock::now() < end) {
++      Commander msg; msg.state = state;
++      for (auto &publisher : status_pubs) publisher->publish(msg);
++      QApplication::processEvents();
++      rclcpp::spin_some(peer);
++      std::this_thread::sleep_for(std::chrono::milliseconds(5));
++    }
++  }
++  void wait_for(const std::function<bool()> &condition) {
++    for (int i = 0; i < 100 && !condition(); ++i) pump(.02);
++    ASSERT_TRUE(condition());
++  }
++};
++
++TEST_P(StartButton, OnlyStartMissionEmitsStartAndStopsAreImmediate) {
++  EXPECT_FALSE(button("Start Mission")->isEnabled());
++  click("Start Mission");
++  click("Initialize Topics");
++  wait_for([this] { return commands_sub->get_publisher_count() == 1; });
++  pump(.3);
++  EXPECT_TRUE(commands.empty());
++
++  click("Mission Preview");
++  wait_for([this] { return !commands.empty() && !legacy.empty() && legacy.back().mission_start; });
++  ASSERT_EQ(commands.size(), 1u);
++  EXPECT_FALSE(commands.back().mission_start);
++  EXPECT_TRUE(commands.back().mission_quit);
++  pump(.4);
++  EXPECT_EQ(commands.size(), 1u); // Timer publishes legacy status, never PLCBF starts.
++  click("Stop Preview");
++  wait_for([this] { return commands.size() == 2; });
++
++  state = Commander::STATE_OFFBOARD;
++  wait_for([this] { return button("Start Mission")->isEnabled(); });
++  click("Start Mission");
++  wait_for([this] { return commands.size() == 3; });
++  EXPECT_TRUE(commands.back().mission_start);
++  EXPECT_FALSE(commands.back().mission_quit);
++  EXPECT_FALSE(button("Start Mission")->isEnabled());
++  pump(.4);
++  EXPECT_EQ(commands.size(), 3u);
++
++  // A controller connected after this click must not receive a retained start.
++  std::vector<Mission> late;
++  auto late_sub = peer->create_subscription<Mission>("/px4/gs/plcbf_mission_command", 1,
++    [&late](Mission::SharedPtr msg) { late.push_back(*msg); });
++  pump(.3);
++  EXPECT_TRUE(late.empty());
++
++  for (const auto &stop : {"Stop Mission", "&Land all", "&Disarm all", "Initialize Topics"}) {
++    const auto before = commands.size();
++    click(stop);
++    wait_for([this, before] { return commands.size() > before; });
++    EXPECT_FALSE(commands.back().mission_start);
++    EXPECT_TRUE(commands.back().mission_quit);
++    pump(.15);
++    EXPECT_EQ(commands.size(), before+1);
++    wait_for([this] { return button("Start Mission")->isEnabled(); });
++    click("Start Mission");
++    wait_for([this, before] { return commands.size() == before+2; });
++    EXPECT_TRUE(commands.back().mission_start);
++  }
++}
++
++INSTANTIATE_TEST_SUITE_P(RobotCounts, StartButton, testing::Values(1, 2, 3));
++
++int main(int argc, char **argv) {
++  testing::InitGoogleTest(&argc, argv);
++  QApplication application(argc, argv);
++  return RUN_ALL_TESTS();
++}
