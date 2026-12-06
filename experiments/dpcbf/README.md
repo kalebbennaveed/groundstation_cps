@@ -50,3 +50,7 @@ The default 2.5 s window covers the onset before landing. The replay checks each
 On the saved inputs, 49 published predictions reproduce. The first two north commands were −4.556 and +6.521 m/s². The largest single-slot north acceleration change in the first second is 11.077 m/s² in the recording and 0.363 m/s² for the fixed reference. Its minimum reference altitude in the replay is 6.479 m, with zero holds. The first request after the origin goal targeted ENU (1.377, −2.859, 6.895) m, so the intended leg already had a southward component. The alternating commands are observable independently of that direction.
 
 The [controller README](../../colcon_ws/src/dpcbf_controller/README.md) describes the running experiment, ROS topics, reference modes and recording settings.
+
+## Validation of this revision
+
+The public Galactic image built with the pinned submodules on x86-64. The package passed 152 tests, including both DDS missions. Three separate GUI tests passed for the one-, two- and three-robot configurations. In the seed-7 noisy closed-loop test, the simulated vehicle reached 13 goals and final hover. The minimum clearance to the inset lab boundary was 0.398 m, the minimum vehicle-to-sphere surface gap was 0.144 m (configured margin 0.12 m), and peak tilt was 21.8°. The maximum first-second vector acceleration step was 0.362 m/s². Timing and intermediate goals can vary between runs. Hardware validation of the fixed controller is pending.
