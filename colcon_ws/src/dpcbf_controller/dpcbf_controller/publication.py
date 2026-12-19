@@ -30,16 +30,13 @@ def proposed_segment(mode, previous, packet, now, config):
             if not np.isfinite(clearance).all() or clearance.min() < 0.:
                 raise ValueError('Persistent reference would approach a lab boundary or virtual obstacle')
         return segment
-    if mode != 'prediction':
-        raise ValueError('Unknown DPCBF reference mode')
-    if packet.get('reference') is None:
-        raise ValueError('DPCBF result has no predicted p/v/a reference')
-    reference = np.asarray(packet['reference'], dtype=float)
-    return ReferenceSegment(reference, reference[6:9], now, previous.tau)
+    raise ValueError('Unknown DPCBF reference mode %r' % (mode,))
 
 
 class PublicationState:
-    def __init__(self, config, period, tau, max_lateness, reference_mode='prediction'):
+    def __init__(self, config, period, tau, max_lateness, reference_mode='persistent'):
+        if reference_mode != 'persistent':
+            raise ValueError('DPCBF flight output requires the persistent reference')
         self.reference_mode = reference_mode
         self.config, self.period, self.tau = config, period, tau
         self.max_lateness = max_lateness

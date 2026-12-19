@@ -11,13 +11,17 @@ dpcbf_controller:
     yaw_enu: 0.0
     frame_id: map
     algorithm: dpcbf
-    # Match the PLCBF experiment telemetry and reference generator.
+    # flatness uses the observer's propagated p, v, rotation and body rates.
+    # px4 uses the latest p, v and VehicleAttitude with the last published model rates.
+    # Flight output always uses the persistent reference.
     attitude_source: flatness
-    reference_mode: persistent
     # DPCBF options (core/dpcbf.py DPCBFConfig; unknown keys are rejected). Defaults: alpha 2, walls on,
-    # every step from the measured state with omega from the previous prediction. wall_braking
+    # every step from the request state (integrate_from=measured). wall_braking
     # [1, 1, 0.5] m/s^2 (default PLCBF [2, 2, 1]) was the best of the 2026-12-02 sim sweep.
     dpcbf_config_json: '{"wall_braking": [1.0, 1.0, 0.5]}'
+    # Worker horizon sample step in seconds. 0 uses controller.dt (50 ms).
+    # 0.01 reduces the wall pad near a boundary while retaining the 50 ms sphere pad.
+    reference_screen_step: 0.0
     # Match src/lab_sim/plcbf_scenario.py: concurrent reflecting spheres.
     obstacle_count: 12
     # At least six goals; keep random goals active for at least 75 s, then return.

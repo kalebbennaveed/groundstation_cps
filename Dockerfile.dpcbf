@@ -4,9 +4,14 @@ ARG BASE_IMAGE=osrf/ros:galactic-desktop@sha256:7c69584d094eafd9ed386b5a9d3988d7
 FROM ${BASE_IMAGE}
 SHELL ["/bin/bash", "-c"]
 USER root
-RUN if ! command -v colcon >/dev/null || ! python3 -m pip --version >/dev/null || ! command -v git >/dev/null; then \
-      apt-get update && apt-get install -y --no-install-recommends \
-        git build-essential python3-colcon-common-extensions python3-pip qtbase5-dev && \
+# Galactic already ships colcon. Only consult the ROS apt source if colcon
+# is missing. Ubuntu supplies pip and the other build tools.
+RUN if ! command -v colcon >/dev/null; then \
+      apt-get update && apt-get install -y --no-install-recommends python3-colcon-common-extensions; fi
+RUN if ! python3 -m pip --version >/dev/null || ! command -v git >/dev/null; then \
+      apt-get -o Dir::Etc::sourceparts=- update && \
+      apt-get -o Dir::Etc::sourceparts=- install -y --no-install-recommends \
+        git build-essential python3-pip qtbase5-dev && \
       rm -rf /var/lib/apt/lists/*; fi
 COPY colcon_ws/src/dpcbf_controller/requirements-galactic.txt /tmp/dpcbf-requirements.txt
 RUN python3 -m pip install --no-cache-dir -r /tmp/dpcbf-requirements.txt

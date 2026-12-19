@@ -9,10 +9,10 @@ import traceback
 
 
 def dpcbf_wire_result(decision):
-    """Reply for one DPCBFDecision. Same keys as the PLCBF reply, plus the full p/v/a reference.
+    """Reply for one DPCBFDecision. Same keys as the PLCBF reply, plus x_next's p/v/a (logged).
 
     reference = p, v, a (ENU, net acceleration) of x_next, the model state one period ahead;
-    target = that same a, so the published segment holds a constant (zero jerk) for the period.
+    target = that same a until _run_dpcbf replaces it with the persistent-reference target.
     A softened (slack) QP is never certified; it is usable only as labelled recovery.
     """
     status = decision.status
@@ -22,9 +22,10 @@ def dpcbf_wire_result(decision):
                 admission_result={}, candidate_checks=[], timings=decision.timings)
 
 
-def _run_dpcbf(cfg, model, dpcbf_config, reference_mode, incoming, outgoing, recording):
-    """DPCBF-QP worker: every request starts from the measured 18-state (Vicon/EKF p, v; R from
-    the selected attitude source) with omega carried from the previous published prediction."""
+def _run_dpcbf(cfg, model, dpcbf_config, incoming, outgoing, recording):
+    """DPCBF-QP worker: solves the rotor QP from the request's 18-state, then maps its intervention
+    to a bounded acceleration target for the PLCBF-style persistent reference
+    (persistent_reference.py)."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         from .cpu import configure_compute_cpu
@@ -36,12 +37,10 @@ def _run_dpcbf(cfg, model, dpcbf_config, reference_mode, incoming, outgoing, rec
         controller = DPCBFController(cfg, model, dpcbf_config)
         from .persistent_reference import acceleration_target, select_reference_target
         # The counterfactual retains the same dynamics, integration and rotor bounds.
-        nominal = (DPCBFController(cfg, model, replace(dpcbf_config, walls=False))
-                   if reference_mode == 'persistent' else None)
+        nominal = DPCBFController(cfg, model, replace(dpcbf_config, walls=False))
         started = time.monotonic()
         controller.warmup()
-        if nominal is not None:
-            nominal.warmup()
+        nominal.warmup()
         outgoing.put(dict(kind='ready', warmup_seconds=time.monotonic()-started,
             compilation_counts={}, profile=controller.metadata(), cpu_placement=cpu_placement,
             versions=dict(python=platform.python_version(), numpy=np.__version__,
@@ -55,21 +54,21 @@ def _run_dpcbf(cfg, model, dpcbf_config, reference_mode, incoming, outgoing, rec
                                           model_state=request['model_state'])
             result = dpcbf_wire_result(decision)
             tracking = correction = proposal = raw_min = selected_min = None
-            if nominal is not None:
-                result['rotor_certificate_valid'] = decision.certificate_valid
-                result['certificate_valid'] = False  # rotor-model certificate does not cover the adapted trajectory
-                if decision.accepted:
-                    baseline = nominal.compute(request['state'], request['goal'], np.empty((0, 7)),
-                                               model_state=request['model_state'])
-                    proposal, tracking, correction = acceleration_target(
-                        cfg, dpcbf_config.rho_z, request['persistent_reference'], request['goal'],
-                        decision.next_state, baseline.next_state)
-                    target, raw_min, selected_min = select_reference_target(
-                        request['persistent_reference'], proposal, request['obstacles'],
-                        request['application_time']-request['source_time'], request['tracking_error'],
-                        cfg, request['reference_tau'])
-                    result['target'] = target
-                    result['reference_recovery'] = selected_min < 0.
+            result['rotor_certificate_valid'] = decision.certificate_valid
+            result['certificate_valid'] = False  # rotor-model certificate does not cover the adapted trajectory
+            if decision.accepted:
+                # Same state, goal and rotor bounds; no sphere or wall constraints.
+                baseline = nominal.compute(request['state'], request['goal'], np.empty((0, 7)),
+                                           model_state=request['model_state'])
+                proposal, tracking, correction = acceleration_target(
+                    cfg, dpcbf_config.rho_z, request['persistent_reference'], request['goal'],
+                    decision.next_state, baseline.next_state)
+                target, raw_min, selected_min = select_reference_target(
+                    request['persistent_reference'], proposal, request['obstacles'],
+                    request['application_time']-request['source_time'], request['tracking_error'],
+                    cfg, request['reference_tau'], request.get('reference_screen_step', 0.))
+                result['target'] = target
+                result['reference_recovery'] = selected_min < 0.
             processing = time.monotonic()-started
             result['timings'] = dict(decision.timings, rotor_seconds=decision.timings['total_seconds'],
                                      total_seconds=processing)
@@ -89,10 +88,10 @@ def _run_dpcbf(cfg, model, dpcbf_config, reference_mode, incoming, outgoing, rec
 
 
 class ControlWorker:
-    def __init__(self, cfg, model, dpcbf_config, recording, reference_mode='prediction'):
+    def __init__(self, cfg, model, dpcbf_config, recording):
         ctx = mp.get_context('spawn')
         self.incoming, self.outgoing = ctx.Queue(maxsize=1), ctx.Queue(maxsize=2)
-        args = (cfg, model, dpcbf_config, reference_mode, self.incoming, self.outgoing, recording)
+        args = (cfg, model, dpcbf_config, self.incoming, self.outgoing, recording)
         self.process = ctx.Process(target=_run_dpcbf, args=args, name='dpcbf-numerics', daemon=True)
         self.busy = False
         self.process.start()

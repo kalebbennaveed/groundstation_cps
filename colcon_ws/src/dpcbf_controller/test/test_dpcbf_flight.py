@@ -1,4 +1,4 @@
-"""DPCBF in the flight package without ROS: config, worker process, wire result, publication."""
+"""DPCBF in the flight package without ROS: config, worker process, wire result, onset replay."""
 import json
 import multiprocessing as mp
 from pathlib import Path
@@ -11,6 +11,7 @@ import yaml
 
 from dpcbf_controller.core.config import ExperimentConfig as ModelConfig
 from dpcbf_controller.core.dpcbf import DPCBFController, dpcbf_config_from_mapping
+from dpcbf_controller.core.reference import ReferenceSegment, reference_at
 from dpcbf_controller.lab import original_lab_control
 from dpcbf_controller.publication import PublicationState
 from dpcbf_controller.worker import ControlWorker, dpcbf_wire_result
@@ -33,6 +34,9 @@ def flight():
 def test_yaml_dpcbf_options_parse_and_dpcbf_is_default(flight):
     params = yaml.safe_load((PACKAGE/'config/experiment.yaml').read_text())['dpcbf_controller']['ros__parameters']
     assert params['algorithm'] == 'dpcbf'
+    assert params['reference_screen_step'] == 0.
+    assert params['attitude_source'] == 'flatness'
+    assert 'reference_mode' not in params and 'dpcbf_state' not in params
     _, _, dcfg = flight
     assert dcfg.wall_braking == (1.0, 1.0, 0.5)
     assert dcfg.integrate_from == 'measured' and dcfg.body_rate_source == 'model'
@@ -40,7 +44,7 @@ def test_yaml_dpcbf_options_parse_and_dpcbf_is_default(flight):
         dpcbf_config_from_mapping({'not_an_option': 1})
 
 
-def test_wire_result_is_json_and_publishes_x_next(flight):
+def test_wire_result_is_json_and_carries_x_next(flight):
     cfg, model, dcfg = flight
     decision = DPCBFController(cfg, model, dcfg).compute(STATE, GOAL, HEAD_ON)
     assert decision.status == 'filtered' and decision.certificate_valid
@@ -51,12 +55,14 @@ def test_wire_result_is_json_and_publishes_x_next(flight):
     assert wire['accepted'] and not wire['recovery_active']
 
 
-def test_worker_process_answers_a_dpcbf_request(flight):
+def test_worker_returns_a_bounded_reference_target_and_carries_omega(flight):
+    """The DPCBF worker answers with a bounded target for the persistent reference. With a
+    model_state (attitude_source=px4), omega comes from the previous result's x_next."""
     cfg, model, dcfg = flight
     recording = mp.get_context('spawn').Queue()
-    worker = ControlWorker(cfg, model, dcfg, recording, 'prediction')
+    worker = ControlWorker(cfg, model, dcfg, recording)
     try:
-        deadline = time.monotonic()+120.
+        deadline = time.monotonic()+180.
         ready = None
         while ready is None and time.monotonic() < deadline:
             ready = worker.poll()
@@ -64,27 +70,33 @@ def test_worker_process_answers_a_dpcbf_request(flight):
         assert ready and ready['kind'] == 'ready', ready
         x_prev = STATE.copy()
         x_prev[15:18] = [0.1, -0.2, 0.0]
+        reference = np.r_[STATE[:6], np.zeros(3)]
         worker.submit(dict(sequence=1, generation=1, source_time=0., application_time=.05, state=STATE,
-                           model_state=x_prev, obstacles=HEAD_ON, goal=GOAL, continuation_target=None))
+                           model_state=x_prev, obstacles=HEAD_ON, goal=GOAL, continuation_target=None,
+                           persistent_reference=reference, reference_tau=.25, tracking_error=0.))
         reply = None
         while reply is None and time.monotonic() < deadline:
             reply = worker.poll()
             time.sleep(.005)
         assert reply['kind'] == 'result', reply
+        assert reply['processing_seconds'] < cfg.dt
         result = reply['result']
-        assert result['accepted'] and result['certificate_valid'] and len(result['reference']) == 9
-        assert reply['processing_seconds'] < .05
-        row = recording.get(timeout=5.)
-        assert row[1] == 'decisions' and row[2]['initial_source'] == 'measured_model_rates'
-        np.testing.assert_array_equal(row[2]['initial_state'][15:18], x_prev[15:18])   # omega carried
+        # The rotor certificate is reported separately; it does not cover the transmitted reference.
+        assert result['accepted'] and result['rotor_certificate_valid'] and not result['certificate_valid']
+        target = np.asarray(result['target'])
+        assert target.shape == (3,) and np.all(np.abs(target) <= np.asarray(cfg.acceleration_limits)+1e-12)
+        assert 'reference_recovery' in result
+        row = recording.get(timeout=5.)[2]
+        assert row['initial_source'] == 'measured_model_rates'
+        np.testing.assert_array_equal(row['initial_state'][15:18], x_prev[15:18])   # omega carried
+        np.testing.assert_array_equal(row['reference_acceleration_target'], target)
     finally:
         worker.close()
 
 
 @pytest.fixture
 def publication():
-    cfg = SimpleNamespace(flight_lower=(-3.33, -4.53, 5.27), flight_upper=(2.13, 1.53, 7.73), flight_polygon=())
-    state = PublicationState(cfg, .05, .25, .005, 'prediction')
+    state = PublicationState(original_lab_control(), .05, .25, .005)
     state.gui(True)
     assert state.start(state.epoch, [-2.53, -1.5, 6.5], 1.)
     segment, _, _ = state.prepare(1.)
@@ -92,41 +104,47 @@ def publication():
     return state
 
 
-def test_dpcbf_packet_publishes_its_reference_with_constant_acceleration(publication):
-    reference = np.r_[-2.50, -1.5, 6.5, 0.6, 0.0, 0.0, 0.4, 0.0, -0.1]
+def test_flight_rejects_direct_prediction_mode():
+    with pytest.raises(ValueError, match='persistent'):
+        PublicationState(original_lab_control(), .05, .25, .005, 'prediction')
+
+
+def test_target_only_changes_future_reference(publication):
     now = publication.next_publication
-    assert publication.offer(dict(epoch=publication.epoch, base_publication=publication.publication_id,
-                                  application_time=now, target=reference[6:9].tolist(),
-                                  reference=reference.tolist()), now-.02)
-    segment, packet, reason = publication.prepare(now)
-    assert packet and not reason
-    np.testing.assert_array_equal(segment.reference, reference)     # not filtered from the old segment
-    np.testing.assert_array_equal(segment.target, reference[6:9])   # published jerk (target - a)/tau = 0
+    packet = dict(epoch=publication.epoch, base_publication=publication.publication_id,
+                  application_time=now, target=[.4, 0., -.1], obstacles=[], obstacle_epoch=now-.02,
+                  reference=[99.]*9)  # A prediction in a legacy packet must never replace p/v/a.
+    assert publication.offer(packet, now-.02)
+    segment, accepted, reason = publication.prepare(now)
+    assert accepted and not reason
+    np.testing.assert_array_equal(segment.reference, reference_at(publication.segment, now))
+    np.testing.assert_array_equal(segment.target, packet['target'])
 
 
 def test_dpcbf_reference_leaving_the_lab_holds(publication):
-    upper_x = 2.13
-    reference = np.r_[upper_x-0.01, -1.5, 6.5, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     now = publication.next_publication
-    hold_position = publication.position.copy()
+    near_wall = np.r_[2.12, -1.5, 6.5, 2., 0., 0., 0., 0., 0.]
+    publication.segment = ReferenceSegment(near_wall, np.zeros(3), now-.001)
+    publication.position = near_wall[:3].copy()
     assert publication.offer(dict(epoch=publication.epoch, base_publication=publication.publication_id,
-                                  application_time=now, target=[0., 0., 0.], reference=reference.tolist()), now-.02)
+                                  application_time=now, target=[0., 0., 0.], obstacles=[],
+                                  obstacle_epoch=now-.02), now-.02)
     segment, packet, reason = publication.prepare(now)
     assert packet is None and 'boundary' in reason
-    np.testing.assert_array_equal(segment.reference, np.r_[hold_position, np.zeros(6)])
+    np.testing.assert_array_equal(segment.reference, np.r_[publication.position, np.zeros(6)])
 
 
-def test_missing_predicted_reference_holds(publication):
+def test_missing_obstacle_snapshot_holds(publication):
     now = publication.next_publication
     assert publication.offer(dict(epoch=publication.epoch, base_publication=publication.publication_id,
                                   application_time=now, target=[0.5, 0., 0.]), now-.02)
     segment, packet, reason = publication.prepare(now)
-    assert packet is None and 'reference' in reason
+    assert packet is None and 'obstacle snapshot' in reason
     np.testing.assert_array_equal(segment.reference, np.r_[publication.position, np.zeros(6)])
 
 
 def test_first_two_flight_decisions_with_controlled_attitude(flight):
-    """One-step sensitivity replay. The December log has no onboard quaternion."""
+    """One-step sensitivity replay of the 2026-12-05 onset. The flight log has no onboard quaternion."""
     from dpcbf_controller.node import DPCBFNode
     from dpcbf_controller.px4_state import attitude_enu_flu
 

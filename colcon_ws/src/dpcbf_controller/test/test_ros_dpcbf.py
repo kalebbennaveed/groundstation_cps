@@ -1,4 +1,4 @@
-"""Run the upstream DDS mission and the shipped lab configuration against the PX4 peer."""
+"""Exercise the shipped and fine wall screens against the noisy nonlinear PX4 peer."""
 import csv
 csv.field_size_limit(10_000_000)
 import json
@@ -20,17 +20,21 @@ from dpcbf_controller.node import DPCBFNode
 from dds_peer import Peer, enable, spin_for, spin_until
 
 
-@pytest.fixture(scope='module', params=['upstream', 'lab'])
+@pytest.fixture(scope='module', params=[
+    'lab', 'fine_screen', 'mission_5', 'mission_8', 'mission_14',
+])
 def dpcbf_pair(tmp_path_factory, request):
     rclpy.init()
     config = Path(__file__).resolve().parents[1] / 'config/experiment.yaml'
     options = yaml.safe_load(config.read_text())['dpcbf_controller']['ros__parameters']
-    if request.param == 'upstream':
-        options.update(attitude_source='flatness', reference_mode='prediction', obstacle_count=10, **{'controller.max_obstacles': 12})
+    if request.param == 'fine_screen':
+        options['reference_screen_step'] = .01
+    elif request.param.startswith('mission_'):
+        options['obstacle_count'] = int(request.param.split('_')[1])
     options.update(vehicle_namespace='/test_px4', log_directory=str(tmp_path_factory.mktemp('dds_dpcbf')))
     node = DPCBFNode(parameter_overrides=[Parameter(k, value=v) for k, v in options.items()])
     peer = Peer(node.model, node.experiment.start_state[:3])
-    peer.disturb_acceleration = request.param == 'lab'
+    peer.disturb_acceleration = True
     executor = SingleThreadedExecutor()
     executor.add_node(node)
     executor.add_node(peer)
@@ -48,6 +52,7 @@ def test_dds_dpcbf_mission_reaches_hover(dpcbf_pair):
     enable(node, peer, executor)
     spin_until(executor, lambda: node.fault or any(s['phase'] == 'hover' for s in peer.statuses), 180.)
     assert not node.fault
+    assert len(node.experiment.initial_obstacles) == node.experiment_config.obstacle_count
     assert node.experiment.reached == node.experiment.goal_index >= 6
     spin_for(executor, 2.)
     assert not peer.watchdog[3], 'PX4 emulator entered LAND: gap %.3f s' % peer.watchdog[2]
@@ -66,19 +71,19 @@ def test_dds_dpcbf_mission_reaches_hover(dpcbf_pair):
         target = np.array(json.loads(row['acceleration_target_enu']))
         jerk = ned_enu(json.loads(row['jerk_ned']))
         np.testing.assert_allclose(jerk, (target-reference[6:9])/node.profile.reference_tau, atol=2e-6)
-        if node.reference_mode == 'persistent':
-            assert row['certificate_valid'] == 'False'  # a rotor certificate is not a wire certificate
-            assert np.all(np.abs(target) <= node.control_config.acceleration_limits)
-        else:
-            np.testing.assert_allclose(jerk, np.zeros(3), atol=1e-6)
+        assert row['certificate_valid'] == 'False'  # a rotor certificate is not a wire certificate
+        assert np.all(np.abs(target) <= node.control_config.acceleration_limits)
     with (node.recorder.path/'decisions.csv').open() as stream:
         decisions = list(csv.DictReader(stream))
     sources = {row['initial_source'] for row in decisions}
-    assert 'measured_model_rates' in sources, 'omega carried from the published prediction'
+    assert node.dpcbf_state == 'propagated' and sources == {'measured'}, 'observer snapshot incl. omega'
     with (node.recorder.path/'requests.csv').open() as stream:
         requests = list(csv.DictReader(stream))
     assert all(len(json.loads(row['state'])) == 18 for row in requests)
 
+    assert node.recorder.metadata['dpcbf_state'] == 'propagated'
+    assert all(row['dpcbf_state'] == 'propagated' and not row['model_state'] for row in requests)
+    assert all(float(row['reference_screen_step']) == node.reference_screen_step for row in requests)
     if peer.disturb_acceleration:
         assert node.attitude_source == 'flatness' and node.reference_mode == 'persistent'
         for previous, current in zip(cycles, cycles[1:]):
@@ -110,14 +115,15 @@ def test_dds_dpcbf_mission_reaches_hover(dpcbf_pair):
             distances = np.linalg.norm(spheres[:, :3]-position, axis=1)-spheres[:, 3]-cfg.vehicle_radius
             minimum_separation = min(minimum_separation, distances.min())
         tilts = [tilt for timestamp, tilt in peer.tilt_samples if timestamp >= start]
-        assert minimum_clearance >= 0., 'Measured path crossed an inset lab boundary'
-        assert minimum_separation >= cfg.safety_margin, 'Emulated aircraft entered the virtual sphere safety margin'
         onset = [json.loads(row['acceleration_ned']) for row in cycles
                  if float(row['published_monotonic'])-start < 1.]
         assert len(onset) >= 15
         steps = np.linalg.norm(np.diff(onset, axis=0), axis=1)
         # The old flight reversed north acceleration by 11.08 m/s² in a single slot.
-        assert steps.max() < 5., 'Large acceleration jump during noisy-input mission onset'
-        print('Noisy DDS mission: %d goals, minimum measured wall clearance %.3f m, '
+        print('Noisy DDS mission: %d obstacles, %.0f ms screen, %d goals, minimum measured wall clearance %.3f m, '
               'minimum sphere surface gap %.3f m, peak tilt %.1f deg, maximum first-second acceleration step %.3f m/s²' %
-              (node.experiment.reached, minimum_clearance, minimum_separation, max(tilts), steps.max()))
+              (len(node.experiment.initial_obstacles), (node.reference_screen_step or cfg.dt)*1000,
+               node.experiment.reached, minimum_clearance, minimum_separation, max(tilts), steps.max()))
+        assert minimum_clearance >= 0., 'Measured path crossed an inset lab boundary'
+        assert minimum_separation >= cfg.safety_margin, 'Emulated aircraft entered the virtual sphere safety margin'
+        assert steps.max() < 5., 'Large acceleration jump during noisy-input mission onset'

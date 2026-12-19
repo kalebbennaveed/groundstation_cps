@@ -95,7 +95,7 @@
   "flight_source": {
     "repository": "https://github.com/kalebbennaveed/lab-experiment-sim-starter",
     "branch": "dpcbf",
-    "commit": "346e01578e6bef081c8abd50a1613eeede2f3115",
+    "commit": "a926e5552adb323d479a1f849a4ff9e925fcf75a",
     "package": "ros2/plcbf_controller",
     "solver": "ros2/plcbf_ros/plcbf_ros/core/dpcbf.py"
   }

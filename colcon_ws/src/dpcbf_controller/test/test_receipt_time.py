@@ -120,3 +120,52 @@ def test_onboard_attitude_is_required_aligned_and_independent_of_acceleration(re
     assert 'Invalid VehicleAttitude' in reasons[-1]
     assert node.state_readiness_error(now[0]) == reasons[-1]
     assert any(name == 'vehicle_attitude' for name, _ in rows)
+
+
+@pytest.mark.parametrize('source,mode', [('flatness', 'propagated'), ('px4', 'measured')])
+def test_solver_request_uses_one_consistent_state_at_a_time(receiver, monkeypatch, source, mode):
+    node, rows = receiver
+    monkeypatch.setattr(runtime.time, 'monotonic', lambda: 10.)
+    node.attitude_source, node.dpcbf_state = source, mode
+    position = local_position(1_000_000, 1_000_000)
+    position.vy = .4
+    position.ax = .6
+    node.on_state(position)
+    if source == 'px4':
+        attitude = VehicleAttitude()
+        attitude.q = [float(np.sqrt(.5)), 0., 0., float(np.sqrt(.5))]
+        attitude.timestamp_sample = position.timestamp_sample
+        node.on_attitude(attitude)
+    measured, acceleration, received = node.samples['flat']
+    node.observer = FlatStateObserver(node.model.vehicle, node.model.controller)
+    node.observer.update_reconstruction(measured, acceleration, received)
+    reference = np.r_[measured[:3], np.zeros(6)]
+    node.observer.set_held_reference(reference, received)
+    node.observer.update_motor_command(measured[18:22]*[1.01, .99, 1., 1.], received, source='shadow_controller')
+    snapshot = node.observer.snapshot(10.02)
+    assert not np.allclose(snapshot.state[15:18], measured[15:18])
+    node.experiment_config = runtime.ExperimentConfig(obstacle_count=0)
+    node.experiment = runtime.Experiment(runtime.original_lab_control(), node.experiment_config)
+    node.experiment.start(measured[:6], received)
+    node.profile = runtime.AffineProfile()
+    node.segment = runtime.ReferenceSegment(reference, np.zeros(3), received)
+    node.sequence = node.generation = 0
+    node.next_publication = 10.05
+    node.reference_screen_step = .01
+    node.dpcbf_model_state = measured[:18].copy()
+    node.dpcbf_model_state[15:18] = [1., 2., 3.]
+    submitted = []
+    node.worker = SimpleNamespace(submit=submitted.append)
+    node.publish_obstacles = lambda obstacles: None
+    runtime.DPCBFNode.submit(node, 10.02, snapshot)
+    request, = submitted
+    if source == 'flatness':
+        np.testing.assert_array_equal(request['state'], snapshot.state[:18])
+        assert request['model_state'] is None
+    else:
+        np.testing.assert_array_equal(request['state'][:6], measured[:6])
+        np.testing.assert_allclose(request['state'][6:15].reshape(3, 3), np.eye(3), atol=1e-6)
+        np.testing.assert_array_equal(request['model_state'], node.dpcbf_model_state)
+    assert request['tracking_error'] == pytest.approx(np.linalg.norm(request['state'][:3]-reference[:3]))
+    assert request['reference_screen_step'] == .01
+    assert next(row for name, row in rows if name == 'requests')['dpcbf_state'] == mode

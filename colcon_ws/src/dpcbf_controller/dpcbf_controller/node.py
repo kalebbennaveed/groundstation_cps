@@ -1,4 +1,4 @@
-"""DPCBF flight adapter for measured PX4 state and predicted trajectory setpoints."""
+"""DPCBF flight adapter for PX4 telemetry and persistent trajectory setpoints."""
 from dataclasses import asdict, fields
 import json
 import math
@@ -45,14 +45,17 @@ class DPCBFNode(Node):
             publish_offboard_mode=False, state_timeout=.15,
             max_compute_time=.05, max_event_lateness=.005, yaw_enu=0., frame_id='map',
             log_directory='/tmp/dpcbf_runs', record_rollouts=True,
-            algorithm='dpcbf', attitude_source='flatness', reference_mode='persistent', dpcbf_config_json='{"wall_braking":[1.0,1.0,0.5]}')
+            algorithm='dpcbf', attitude_source='flatness', reference_screen_step=0.,
+            dpcbf_config_json='{"wall_braking":[1.0,1.0,0.5]}')
         self.options = {k: parameter(k, v) for k, v in defaults.items()}
-        self.reference_mode = self.options['reference_mode']
-        if self.reference_mode not in ('persistent', 'prediction'):
-            raise ValueError("reference_mode must be 'persistent' or 'prediction'")
+        self.reference_mode = 'persistent'
+        self.reference_screen_step = float(self.options['reference_screen_step'])
+        if not np.isfinite(self.reference_screen_step) or self.reference_screen_step < 0.:
+            raise ValueError('reference_screen_step must be 0 (controller.dt) or a positive step [s]')
         self.attitude_source = self.options['attitude_source']
         if self.attitude_source not in ('px4', 'flatness'):
             raise ValueError("attitude_source must be 'px4' or 'flatness'")
+        self.dpcbf_state = 'propagated' if self.attitude_source == 'flatness' else 'measured'
         self.attitude = None
         self.attitude_error = 'Waiting for PX4 VehicleAttitude'
         self.position_stamp = 0
@@ -62,7 +65,7 @@ class DPCBFNode(Node):
             raise ValueError('dpcbf_controller requires algorithm=dpcbf')
         self.dpcbf_config = dpcbf_config_from_mapping(json.loads(self.options['dpcbf_config_json']))
         if self.dpcbf_config.integrate_from != 'measured':
-            raise ValueError('Flight DPCBF requires integrate_from=measured (Every step from the measured state)')
+            raise ValueError('Flight DPCBF requires integrate_from=measured (start from each request state)')
         # DPCBF: x_next of the last DPCBF result that was actually published (omega source).
         self.dpcbf_offer = self.dpcbf_model_state = None
         values = {}
@@ -125,8 +128,7 @@ class DPCBFNode(Node):
             internal_frame='ENU/FLU', px4_frame='NED/FRD',
             algorithm=self.algorithm, dpcbf=asdict(self.dpcbf_config),
             formulation=('DPCBF-QP on the 18-state rigid body (squared rotor speeds), RK4 one period; '
-                         + ('bounded target for the persistent p/v/a reference' if self.reference_mode == 'persistent'
-                            else 'p/v/a of x_next published, constant acceleration between samples')),
+                         'bounded target for the persistent p/v/a reference'),
             source='lab-experiment-sim-starter/ros2/plcbf_ros/plcbf_ros/core/dpcbf.py',
             receiver_model='Immediate sample-and-hold at local publication; actual PX4 receipt is unobserved',
             obstacle_source='internally generated synthetic spheres only',
@@ -134,7 +136,7 @@ class DPCBFNode(Node):
             recovery='Softened DPCBF QP, spheres first and walls last; logged as uncertified',
             state_reconstruction=RECONSTRUCTION_ASSUMPTIONS,
             solver_attitude_source=self.attitude_source, reference_mode=self.reference_mode,
-            reference_tau_seconds=self.profile.reference_tau,
+            dpcbf_state=self.dpcbf_state, reference_tau_seconds=self.profile.reference_tau,
             max_attitude_position_skew_s=self.control_config.dt if self.attitude_source == 'px4' else None,
             motor_state='Flatness equilibrium anchors with persistent shadow commands and motor lag',
             state_time_basis='host_receipt_monotonic',
@@ -147,7 +149,7 @@ class DPCBFNode(Node):
         self.recorder.metadata['observer_execution'] = 'JAX float64, identical full RK4 and SVD step; parity-tested against source NumPy'
         warmup_started = time.monotonic()
         self.get_logger().info('WARMUP STARTED: compiling DPCBF-QP and observer; flight outputs DISABLED')
-        self.worker = ControlWorker(self.control_config, self.model, self.dpcbf_config, self.recorder.incoming, self.reference_mode)
+        self.worker = ControlWorker(self.control_config, self.model, self.dpcbf_config, self.recorder.incoming)
         deadline = time.monotonic()+180.
         try:
             while True:
@@ -189,8 +191,9 @@ class DPCBFNode(Node):
         self.diagnostics_timer = self.create_timer(1., self.report_diagnostics)
         self.get_logger().info('WARMUP DONE: solver and observer ready in %.2f s (solver %.2f s). Flight outputs remain DISABLED.' % (
             self.warmup_seconds, ready['warmup_seconds']))
-        self.get_logger().info('DPCBF input: VehicleLocalPosition p/v, attitude source=%s, body-rate source=%s. Waiting for fresh telemetry.' %
-                               (self.attitude_source, self.dpcbf_config.body_rate_source))
+        self.get_logger().info('DPCBF input: %s state, attitude source=%s, body-rate source=%s. Waiting for fresh telemetry.' %
+                               (self.dpcbf_state, self.attitude_source,
+                                'observer' if self.dpcbf_state == 'propagated' else self.dpcbf_config.body_rate_source))
         self.get_logger().info('INITIAL POSITION: ENU %s m; PX4 local NED %s m. Manually fly here and settle, then press Start Mission in the gs.launch.py GUI.' % (
             self.experiment.start_state[:3].round(3).tolist(), ned_enu(self.experiment.start_state[:3]).round(3).tolist()))
         self.get_logger().info('First destination ENU %s m; %d simultaneous obstacles; at least %d goals and %.1f s before the final leg. Fresh valid PX4 telemetry is required at Start.' % (
@@ -287,7 +290,8 @@ class DPCBFNode(Node):
         self.ready_reported = ready
 
     def solver_state(self):
-        state = self.samples['flat'][0][:18].copy()
+        """Latest telemetry for PX4 attitude mode and offline comparisons."""
+        state = np.array(self.samples['flat'][0][:18], dtype=float)
         if self.attitude_source == 'px4':
             state[6:15] = self.attitude[0].ravel()
         return state
@@ -429,7 +433,8 @@ class DPCBFNode(Node):
             recovery_active=self.recovery_active, holding=self.holding, hold_reason=self.hold_reason,
             logging_error=self.logging_error,
             state_input=('VehicleLocalPosition + VehicleAttitude' if self.attitude_source == 'px4' else 'VehicleLocalPosition'),
-            solver_attitude_source=self.attitude_source, reference_mode=self.reference_mode, state_reconstruction=RECONSTRUCTION_ASSUMPTIONS,
+            solver_attitude_source=self.attitude_source, reference_mode=self.reference_mode,
+            dpcbf_state=self.dpcbf_state, state_reconstruction=RECONSTRUCTION_ASSUMPTIONS,
             state_ready=not bool(state_error), state_error=state_error, state_time_basis='host_receipt_monotonic',
             timing_summary=self.recorder.timing_summary(), last_timing=self.recorder.last_timing)
         data.update(diagnostics or {})
@@ -471,17 +476,23 @@ class DPCBFNode(Node):
         previous_phase = self.experiment.phase
         obstacles = self.experiment.update(snapshot.state[:6], now)
         self.sequence += 1
-        # Every step starts from the measured state. p, v: latest VehicleLocalPosition;
-        # R: the configured attitude source. omega: x_next of the previous published DPCBF result
-        # (body_rate_source=model; None after a hold, then the reconstruction's omega is used).
-        state = self.solver_state()
+        if self.dpcbf_state == 'propagated':
+            # Observer snapshot at the request time, anchored on the latest sample (as PLCBF).
+            state, model_state = np.array(snapshot.state[:18], dtype=float), None
+        else:
+            # PX4 attitude. p, v: latest
+            # VehicleLocalPosition; R: VehicleAttitude; omega: x_next of the previous published
+            # result (body_rate_source=model; None after a hold, then the reconstruction's omega).
+            state, model_state = self.solver_state(), self.dpcbf_model_state
         request = dict(sequence=self.sequence, generation=self.generation, source_time=now,
-            application_time=self.next_publication, state=state, model_state=self.dpcbf_model_state,
+            application_time=self.next_publication, state=state, model_state=model_state,
             obstacles=obstacles.copy(), goal=self.experiment.goal.copy(), continuation_target=None)
-        if self.reference_mode == 'persistent':
-            request['persistent_reference'] = reference_at(self.segment, self.next_publication)
-            request['reference_tau'] = self.profile.reference_tau
-            request['tracking_error'] = float(np.linalg.norm(state[:3]-reference_at(self.segment, now)[:3]))
+        request['persistent_reference'] = reference_at(self.segment, self.next_publication)
+        request['reference_tau'] = self.profile.reference_tau
+        request['tracking_error'] = float(np.linalg.norm(state[:3]-reference_at(self.segment, now)[:3]))
+        # Sample step of the worker's 1.5 s reference-target screen (0 = controller.dt);
+        # persistent_reference.select_reference_target explains the wall trap it addresses.
+        request['reference_screen_step'] = self.reference_screen_step
         self.pending = request
         self.worker.submit(request)
         if previous_phase != self.experiment.phase and self.experiment.phase in ('settling', 'hover'):
@@ -490,7 +501,7 @@ class DPCBFNode(Node):
             self.get_logger().info(detail)
             self.event(self.experiment.phase, detail, flush=False)
         self.record('requests', dict(**request, observer_quality=asdict(snapshot.quality),
-            attitude_source=self.attitude_source, position_timestamp_sample=self.position_stamp,
+            attitude_source=self.attitude_source, dpcbf_state=self.dpcbf_state, position_timestamp_sample=self.position_stamp,
             attitude_timestamp_sample=self.attitude[1] if self.attitude is not None else None,
             attitude_received_monotonic=self.attitude[2] if self.attitude is not None else None))
         self.record('obstacles', dict(sequence=self.sequence, monotonic=now,
@@ -589,9 +600,7 @@ class DPCBFNode(Node):
             self.observer.set_held_reference(self.held_wire_reference, self.held_reference_time,
                 source_timestamp=now, published_at=self.held_reference_time, yaw=self.options['yaw_enu'])
         scope = ('position hold; no obstacle certificate' if self.holding else
-                 'persistent reference; checked segment, no rotor certificate on transmitted path' if self.reference_mode == 'persistent' else
-                 'dpcbf slack recovery: softened QP; no certificate' if recovery else
-                 'dpcbf: CBF condition on the 18-state model at the measured state')
+                 'persistent reference; checked segment, no rotor certificate on transmitted path')
         self.record('cycles', dict(sequence=publication['sequence'], generation=self.generation,
             monotonic=now, published_monotonic=self.held_reference_time,
             publication_id=self.publication_id, scheduled_publication=publication['scheduled_publication'],
@@ -616,7 +625,7 @@ class DPCBFNode(Node):
         _, result, recovery = self.candidate_segment(self.pending['application_time'])
         self.output.send('target', epoch=self.publisher_epoch, base_publication=self.publication_id,
             application_time=self.pending['application_time'], sequence=self.pending['sequence'],
-            target=result['target'], reference=result['reference'], recovery=recovery,
+            target=result['target'], recovery=recovery,
             obstacles=self.pending['obstacles'], obstacle_epoch=self.pending['source_time'],
             result={k: result[k] for k in ('accepted', 'certificate_valid', 'rotor_certificate_valid', 'reference_recovery', 'status') if k in result})
         self.dpcbf_offer = (self.pending['sequence'], np.asarray(result['next_state'], dtype=float))
