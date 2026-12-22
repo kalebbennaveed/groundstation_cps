@@ -9,6 +9,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
     config = os.path.join(get_package_share_directory('dpcbf_controller'), 'config', 'experiment.yaml')
+    log_directory = os.environ.get('DPCBF_LOG_DIRECTORY', os.path.expanduser('~/colcon_ws/dpcbf_runs'))
     return LaunchDescription([
         DeclareLaunchArgument('config', default_value=config),
         DeclareLaunchArgument('obstacle_count', default_value='12'),
@@ -16,7 +17,7 @@ def generate_launch_description():
         DeclareLaunchArgument('minimum_mission_duration', default_value='75.0'),
         DeclareLaunchArgument('seed', default_value='7'),
         DeclareLaunchArgument('vehicle_namespace', default_value='/px4_201'),
-        DeclareLaunchArgument('log_directory', default_value='/data/dpcbf'),
+        DeclareLaunchArgument('log_directory', default_value=log_directory),
         Node(package='dpcbf_controller', executable='controller', name='dpcbf_controller', output='screen',
              additional_env={
                  'OPENBLAS_NUM_THREADS': os.environ.get('OPENBLAS_NUM_THREADS', '1'),

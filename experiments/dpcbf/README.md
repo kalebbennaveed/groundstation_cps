@@ -4,13 +4,33 @@ The archive contains the complete ground-station run `20261206T000921_09b0676c` 
 
 ## Prepare the experiment workspace
 
-The build assumes an x86-64 Linux host with Docker, Git and access to the repository and its submodules. Run the commands below from the root of the ground station’s `dpcbf` checkout.
+For a fresh checkout of the ground station on `main`, run these commands once from the repository root on the host. The preparation script applies the PX4 message list and GUI changes to the pinned submodules and skips changes that are already present.
 
 ```bash
 git submodule update --init -- colcon_ws/src/px4_msgs colcon_ws/src/dasc_ros_common colcon_ws/src/dasc_robot_gui
+bash docker/dpcbf/prepare.sh colcon_ws/src
+```
+
+In the configured Galactic ground-station container, build the packages after initial setup or a source update. The default flight mode uses only `VehicleLocalPosition` for telemetry. The optional measured-attitude mode shares the same Python module, so the workspace must also build the `VehicleAttitude` message type.
+
+```bash
+cd /root/colcon_ws
+source /opt/ros/galactic/setup.bash
+colcon build --packages-up-to dpcbf_controller dasc_robot_gui ground_station_launch
 ```
 
 ## Run one mission at a time
+
+In the existing ground-station container, source the workspace once per shell. The controller waits for **Start Mission** after warmup. Keep only one experiment controller running.
+
+```bash
+source /root/colcon_ws/install/setup.bash
+ros2 launch dpcbf_controller experiment.launch.py obstacle_count:=5
+```
+
+Use `obstacle_count:=8` or `obstacle_count:=14` for the other missions. This setup targets `/px4_201` and writes CSVs to the host's `colcon_ws/dpcbf_runs` directory. Check for **WARMUP DONE** and **PX4 STATE READY** before using the lab's normal flight handover. The controller does not arm the aircraft or enter OFFBOARD.
+
+### Optional dedicated Docker image
 
 Use the host terminal in this checkout with Docker Compose v2. The three scripts set the number of simultaneous **virtual** obstacles. Each uses the same 50 ms default screen, 20 Hz publisher, seed 7, six-goal minimum and 75 s minimum before the final leg.
 

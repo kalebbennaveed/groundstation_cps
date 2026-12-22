@@ -28,4 +28,5 @@ COPY colcon_ws/src/ground_station_launch src/ground_station_launch
 RUN source /opt/dpcbf_ws/install/setup.bash && colcon build --packages-select dasc_robot_gui ground_station_launch --executor sequential
 COPY colcon_ws/src/dpcbf_controller src/dpcbf_controller
 RUN source /opt/dpcbf_ws/install/setup.bash && colcon build --packages-select dpcbf_controller
+ENV DPCBF_LOG_DIRECTORY=/data/dpcbf
 CMD ["bash", "-c", "source /opt/dpcbf_ws/install/setup.bash && ros2 launch dpcbf_controller experiment.launch.py"]

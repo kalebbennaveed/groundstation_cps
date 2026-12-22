@@ -4,24 +4,20 @@ This ROS 2 Galactic package runs the rotor-space DPCBF from the lab simulator's 
 
 ## Build and run
 
-For a fresh checkout, follow the [build, replay and offline test instructions](../../../experiments/dpcbf/README.md). In the configured lab ground-station container, use the installed PX4/DASC message workspace.
+For a fresh checkout, follow the [workspace preparation instructions](../../../experiments/dpcbf/README.md#prepare-the-experiment-workspace). In the existing ground-station container, run the five-obstacle mission from a shell with the workspace sourced.
 
 ```bash
-cd /root/colcon_ws
-source /opt/ros/galactic/setup.bash
-colcon build --packages-up-to dpcbf_controller
-# This workspace also builds the VehicleAttitude Python/ROS message.
-source install/setup.bash
-ros2 launch dpcbf_controller experiment.launch.py log_directory:=/root/colcon_ws/dpcbf_runs
+source /root/colcon_ws/install/setup.bash
+ros2 launch dpcbf_controller experiment.launch.py obstacle_count:=5
 ```
 
-The existing ground-station image supplies JAX, SciPy, PX4/DASC messages, and the meSch GUI. For the dedicated image, the repository root also contains `Dockerfile.dpcbf` and `docker-compose.dpcbf.yaml`. Its log volume is `./dpcbf_runs`.
+Change the count to `8` or `14` for the other missions. Omitting it selects the 12-obstacle baseline. The vehicle defaults to `/px4_201`. The ground-station container saves CSVs under `/root/colcon_ws/dpcbf_runs`, mounted on the host as `colcon_ws/dpcbf_runs`. The dedicated image sets `DPCBF_LOG_DIRECTORY=/data/dpcbf` for its separate log volume. An explicit `log_directory:=...` overrides either default.
 
 Launch one experiment controller for the vehicle at a time. Both packages listen to the same meSch Start/Stop command and publish to the same PX4 trajectory topic. Wait for **WARMUP DONE** and **PX4 STATE READY** before using the usual **Start Mission** button. The publisher stays idle until Start. **Stop Mission** ends its setpoint stream. The existing commander owns arming and flight-mode changes.
 
 ## Mission and signals
 
-- Seed 7 generates 12 reflecting virtual spheres. The suggested start is ENU `[-2.53, -1.50, 6.50]` m. The first and final goals are both `[0, 0, 6.5]` m. The mission runs the existing waypoint generator with the same arrival thresholds, six-goal minimum, 75 s minimum before the final leg, and final hover. Intermediate waypoints depend on the arrival state and obstacle positions.
+- Seed 7 generates the selected number of reflecting virtual spheres. The suggested start is ENU `[-2.53, -1.50, 6.50]` m. The first and final goals are both `[0, 0, 6.5]` m. The mission runs the existing waypoint generator with the same arrival thresholds, six-goal minimum, 75 s minimum before the final leg, and final hover. Intermediate waypoints depend on the arrival state and obstacle positions.
 - With the default `attitude_source: flatness`, PX4 `VehicleLocalPosition` supplies position, velocity, acceleration and heading. Each measurement anchors the observer, which advances the reconstructed state to the request time using the held reference, geometric tracker and motor dynamics. The solver takes all 18 entries from that snapshot, including body rates. It receives no previous rotor prediction in this mode.
 - With `attitude_source: px4`, the solver uses the latest position and velocity plus the onboard `VehicleAttitude` quaternion converted to ENU/FLU. Both samples must be fresh and their timestamps must agree within one control period. By default, body rates come from the last acknowledged rotor prediction. A hold clears that history.
 - Flight output always uses the persistent reference. The publisher initializes its reference from the measured start position with zero velocity and acceleration. Every accepted update advances its previous transmitted position, velocity and acceleration to the current tick. The new target changes jerk according to `(target - a) / 0.25`. The target limits are ±2 m/s² east and north, and ±1 m/s² up.
