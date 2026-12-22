@@ -15,7 +15,7 @@ def generate_launch_description():
         DeclareLaunchArgument('goal_count', default_value='6'),
         DeclareLaunchArgument('minimum_mission_duration', default_value='75.0'),
         DeclareLaunchArgument('seed', default_value='7'),
-        DeclareLaunchArgument('vehicle_namespace', default_value='/px4_100'),
+        DeclareLaunchArgument('vehicle_namespace', default_value='/px4_201'),
         DeclareLaunchArgument('log_directory', default_value='/data/dpcbf'),
         Node(package='dpcbf_controller', executable='controller', name='dpcbf_controller', output='screen',
              additional_env={

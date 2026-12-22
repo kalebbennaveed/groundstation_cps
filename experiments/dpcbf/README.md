@@ -12,7 +12,9 @@ git submodule update --init -- colcon_ws/src/px4_msgs colcon_ws/src/dasc_ros_com
 
 ## Run one mission at a time
 
-Use the host terminal in this checkout with Docker Compose v2. The three scripts set the number of simultaneous **virtual** obstacles. Each uses the same 50 ms default screen, 20 Hz publisher, seed 7, six-goal minimum and 75 s minimum before the final leg. The GUI and vehicle namespace remain unchanged. The default namespace is `/px4_100` on ROS domain 4.
+Use the host terminal in this checkout with Docker Compose v2. The three scripts set the number of simultaneous **virtual** obstacles. Each uses the same 50 ms default screen, 20 Hz publisher, seed 7, six-goal minimum and 75 s minimum before the final leg.
+
+All three scripts default to `/px4_201` on ROS domain 4. The DPCBF image opens the meSch panel with one robot and `px4_201` as Robot 1. Initializing topics applies the name shown in the panel. Changing that field does not retarget the controller. Its namespace comes from the launch configuration or the `VEHICLE_NAMESPACE` override.
 
 Run an isolated simulation first. The commands below use the local `groundstation-dpcbf:latest` image for its dependencies, rebuild this checkout’s controller in a disposable workspace, and run the noisy nonlinear PX4 peer without network access. For a new machine, build the image as shown below first.
 

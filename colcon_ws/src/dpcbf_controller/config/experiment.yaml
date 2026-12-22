@@ -1,6 +1,6 @@
 dpcbf_controller:
   ros__parameters:
-    vehicle_namespace: /px4_100
+    vehicle_namespace: /px4_201
     # Match Eware: the lab's existing commander owns flight-mode handling.
     publish_offboard_mode: false
     log_directory: /data/dpcbf

@@ -27,10 +27,38 @@ index d0b18f3..4503cf2 100644
  
    <export>
 diff --git a/src/meSch_panel.cpp b/src/meSch_panel.cpp
-index bd0fe36..7974811 100644
+index bd0fe36..fb80e34 100644
 --- a/src/meSch_panel.cpp
 +++ b/src/meSch_panel.cpp
-@@ -135,6 +135,7 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
+@@ -42,7 +42,7 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
+     // To list the number of robots
+     QHBoxLayout *robot_num_layout = new QHBoxLayout;
+     robot_num_layout->addWidget(new QLabel("Number of Robots:"));
+-    robot_num_editor_ = new QLineEdit;
++    robot_num_editor_ = new QLineEdit("1");
+     robot_num_layout->addWidget(robot_num_editor_);
+
+     // Initilialize button layout
+@@ -60,7 +60,7 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
+
+     // commander status labels
+     QHBoxLayout *commander_layout = new QHBoxLayout;
+-    px4_100_state_ = new QLabel("px4_100 status: NA");
++    px4_100_state_ = new QLabel("Robot 1 status: NA");
+     px4_101_state_ = new QLabel("px4_101 status: NA");
+     px4_102_state_ = new QLabel("px4_102 status: NA");
+     commander_layout->addWidget(px4_100_state_);
+@@ -127,6 +127,9 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
+
+
+     connect(init_topic_button_, &QPushButton::clicked, this, [this]() {
++        UpdateRobotNumber();
++        active_robot_1_name_ = robot_1_name_;
++        px4_100_state_->setText(active_robot_1_name_ + " status: NA");
+         UpdateTopic();
+         status_label_->setText("Topics Initialized");
+         status_label_->setStyleSheet("QLabel { color : green; }");
+@@ -135,6 +138,7 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
      });
  
      connect(start_sim_button_, &QPushButton::clicked, this, [this]() {
@@ -38,7 +66,7 @@ index bd0fe36..7974811 100644
          mode = Mode::SIMSTART;
          mode_label_->setText("mode: SIMSTART");
          start_mis_button_->setDisabled(true);
-@@ -142,12 +143,15 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
+@@ -142,12 +146,15 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
      });
  
      connect(stop_sim_button_, &QPushButton::clicked, this, [this]() {
@@ -54,7 +82,7 @@ index bd0fe36..7974811 100644
          mode = Mode::STARTED;
          mode_label_->setText("mode: STARTED");
          start_mis_button_->setDisabled(true); // Disable the mission start button
-@@ -156,18 +160,21 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
+@@ -156,18 +163,21 @@ meSchPanel::meSchPanel(QWidget *parent) : rviz_common::Panel(parent) {
      });
  
      connect(stop_mis_button_, &QPushButton::clicked, this, [this]() {
@@ -76,7 +104,7 @@ index bd0fe36..7974811 100644
          this->all_commander_set_state(px4_msgs::msg::CommanderSetState::STATE_DISARMED);
          mode = Mode::GROUNDED;
          mode_label_->setText("mode: GROUNDED");
-@@ -222,6 +229,14 @@ void meSchPanel::timer_callback() {
+@@ -222,6 +232,14 @@ void meSchPanel::timer_callback() {
                  start_sim_button_->setDisabled(true);
                  stop_sim_button_->setDisabled(true); 
              }
@@ -91,7 +119,7 @@ index bd0fe36..7974811 100644
          }else if (robot_num_int_ == 3){
              if (robot_1_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD
                  && robot_2_commander_status_ == px4_msgs::msg::CommanderStatus::STATE_OFFBOARD
-@@ -277,7 +292,7 @@ void meSchPanel::timer_callback() {
+@@ -277,7 +295,7 @@ void meSchPanel::timer_callback() {
      return;
    }
  
@@ -100,7 +128,7 @@ index bd0fe36..7974811 100644
    if (mode == Mode::STOPPED) {
      meSch_mission_status_msg.mission_start = false;
      meSch_mission_status_msg.mission_quit = true;
-@@ -308,7 +323,9 @@ void meSchPanel::UpdateRobotNumber(){
+@@ -308,7 +326,9 @@ void meSchPanel::UpdateRobotNumber(){
      // Clear the old names
      robot_names_.clear();
  
@@ -111,7 +139,7 @@ index bd0fe36..7974811 100644
          robot_names_.push_back(robot_1_name_);
          robot_names_.push_back(robot_2_name_);
      } else if (robot_num_int_ == 3) {
-@@ -324,17 +341,17 @@ void meSchPanel::ExecuteLanding(uint8_t new_state){
+@@ -324,17 +344,17 @@ void meSchPanel::ExecuteLanding(uint8_t new_state){
      msg.new_state = new_state;
  
      // now land whichever robot is currently in the offboard mode
@@ -132,7 +160,7 @@ index bd0fe36..7974811 100644
          r3_commander_set_state_pub_->publish(msg);
      }
  
-@@ -359,15 +376,23 @@ void meSchPanel::UpdateTopic(){
+@@ -359,15 +379,23 @@ void meSchPanel::UpdateTopic(){
          meSch_mission_status_pub_ = node_->create_publisher<dasc_msgs::msg::MeschMissionStatus>(
              "/px4/gs/mesch_mission_status", 1);
  
@@ -157,7 +185,7 @@ index bd0fe36..7974811 100644
  
          if (robot_num_int_ == 3) {
              r3_commander_set_state_pub_ =
-@@ -395,7 +420,7 @@ void meSchPanel::UpdateTopic(){
+@@ -395,7 +423,7 @@ void meSchPanel::UpdateTopic(){
          auto qos = rclcpp::QoS(rclcpp::QoSInitialization(qos_profile.history, 5),
                                  qos_profile);
          
@@ -166,7 +194,7 @@ index bd0fe36..7974811 100644
              
              // First robot sub
              auto new_topic = robot_names_[0].toStdString() + "/fmu/out/commander_status";
-@@ -406,12 +431,14 @@ void meSchPanel::UpdateTopic(){
+@@ -406,12 +434,14 @@ void meSchPanel::UpdateTopic(){
                      std::bind(&meSchPanel::robot_1_commander_status_cb, this, _1));
  
              // Second robot sub
@@ -181,7 +209,7 @@ index bd0fe36..7974811 100644
  
          } else if (robot_num_int_ == 3){
                  // First robot sub
-@@ -453,6 +480,14 @@ void meSchPanel::UpdateTopic(){
+@@ -453,6 +483,14 @@ void meSchPanel::UpdateTopic(){
  
  void meSchPanel::ResetTopics(){
  
@@ -196,7 +224,7 @@ index bd0fe36..7974811 100644
      // Reset the topics if they are already not null
  
      // Mission status pub
-@@ -477,11 +512,19 @@ void meSchPanel::ResetTopics(){
+@@ -477,11 +515,19 @@ void meSchPanel::ResetTopics(){
      r2_commander_set_state_pub_.reset();
      }  
  
@@ -217,7 +245,28 @@ index bd0fe36..7974811 100644
  }
  
  void meSchPanel::robot_1_commander_status_cb(
-@@ -577,9 +620,9 @@ void meSchPanel::all_commander_set_state(uint8_t new_state) {
+@@ -496,16 +542,16 @@ void meSchPanel::robot_1_commander_status_cb(
+     switch (msg->state) {
+
+     case px4_msgs::msg::CommanderStatus::STATE_DISARMED:
+-        px4_100_state_->setText("px4_100 status: DISARMED");
++        px4_100_state_->setText(active_robot_1_name_ + " status: DISARMED");
+         return;
+     case px4_msgs::msg::CommanderStatus::STATE_ARMED:
+-        px4_100_state_->setText("px4_100 status: ARMED");
++        px4_100_state_->setText(active_robot_1_name_ + " status: ARMED");
+         return;
+     case px4_msgs::msg::CommanderStatus::STATE_OFFBOARD:
+-        px4_100_state_->setText("px4_100 status: OFFBOARD");
++        px4_100_state_->setText(active_robot_1_name_ + " status: OFFBOARD");
+         return;
+     case px4_msgs::msg::CommanderStatus::STATE_LAND:
+-        px4_100_state_->setText("px4_100 status: LAND");
++        px4_100_state_->setText(active_robot_1_name_ + " status: LAND");
+         return;
+     default:
+         return;
+@@ -577,9 +623,9 @@ void meSchPanel::all_commander_set_state(uint8_t new_state) {
      px4_msgs::msg::CommanderSetState msg;
      msg.new_state = new_state;
  
@@ -230,8 +279,16 @@ index bd0fe36..7974811 100644
  }
  
  // Save all configuration data from this panel to the given
+@@ -598,6 +644,7 @@ void meSchPanel::load(const rviz_common::Config &config) {
+ //   QString robot_1_name, robot_2_name, robot_3_name;
+   if (config.mapGetString("Robot_1", &robot_1_name_)) {
+     robot_1_editor_->setText(robot_1_name_);
++    px4_100_state_->setText(robot_1_name_ + " status: NA");
+   }
+   if (config.mapGetString("Robot_2", &robot_2_name_)) {
+     robot_2_editor_->setText(robot_2_name_);
 diff --git a/src/meSch_panel.hpp b/src/meSch_panel.hpp
-index 3969c5a..f51c053 100644
+index 3969c5a..fffa31a 100644
 --- a/src/meSch_panel.hpp
 +++ b/src/meSch_panel.hpp
 @@ -101,6 +101,7 @@ protected Q_SLOTS:
@@ -242,7 +299,13 @@ index 3969c5a..f51c053 100644
  
      void robot_1_commander_status_cb(const px4_msgs::msg::CommanderStatus::SharedPtr msg);
      void robot_2_commander_status_cb(const px4_msgs::msg::CommanderStatus::SharedPtr msg);
-@@ -130,13 +131,14 @@ protected:
+@@ -125,18 +126,20 @@ protected:
+     // The current name of the output topic.
+     QString robot_num_, robot_1_name_, robot_2_name_, robot_3_name_;
+     QVector<QString> robot_names_;
++    QString active_robot_1_name_;
+
+     // The ROS node and publisher for the command velocity.
      std::shared_ptr<rclcpp::Node> node_;
  
      rclcpp::Publisher<dasc_msgs::msg::MeschMissionStatus>::SharedPtr meSch_mission_status_pub_;
@@ -261,10 +324,10 @@ index 3969c5a..f51c053 100644
  
 diff --git a/test/test_plcbf_start_button.cpp b/test/test_plcbf_start_button.cpp
 new file mode 100644
-index 0000000..ccd46d7
+index 0000000..7db0f9a
 --- /dev/null
 +++ b/test/test_plcbf_start_button.cpp
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,136 @@
 +// Exercise the actual RViz panel's Qt buttons over isolated, real DDS.
 +#include "../src/meSch_panel.hpp"
 +#include <gtest/gtest.h>
@@ -281,11 +344,13 @@ index 0000000..ccd46d7
 +class Panel : public dasc_robot_gui::meSchPanel {
 +public:
 +  void configure(int robots) {
-+    robot_1_editor_->setText("px4_100"); UpdateRobot1Name();
++    EXPECT_EQ(robot_num_editor_->text(), "1");
++    robot_num_editor_->setText(QString::number(robots)); UpdateRobotNumber();
++    robot_1_editor_->setText("px4_201"); UpdateRobot1Name();
 +    robot_2_editor_->setText("px4_101"); UpdateRobot2Name();
 +    robot_3_editor_->setText("px4_102"); UpdateRobot3Name();
-+    robot_num_editor_->setText(QString::number(robots)); UpdateRobotNumber();
 +  }
++  QString firstStatus() const { return px4_100_state_->text(); }
 +};
 +
 +class StartButton : public testing::TestWithParam<int> {
@@ -306,7 +371,7 @@ index 0000000..ccd46d7
 +      [this](Mission::SharedPtr msg) { legacy.push_back(*msg); });
 +    for (int i = 0; i < GetParam(); ++i) {
 +      status_pubs.push_back(peer->create_publisher<Commander>(
-+        "/px4_" + std::to_string(100+i) + "/fmu/out/commander_status", rclcpp::SensorDataQoS()));
++        "/px4_" + std::to_string(i == 0 ? 201 : 100+i) + "/fmu/out/commander_status", rclcpp::SensorDataQoS()));
 +    }
 +    panel = std::make_unique<Panel>();
 +    panel->configure(GetParam());
@@ -347,6 +412,7 @@ index 0000000..ccd46d7
 +  wait_for([this] { return commands_sub->get_publisher_count() == 1; });
 +  pump(.3);
 +  EXPECT_TRUE(commands.empty());
++  wait_for([this] { return panel->firstStatus() == "px4_201 status: DISARMED"; });
 +
 +  click("Mission Preview");
 +  wait_for([this] { return !commands.empty() && !legacy.empty() && legacy.back().mission_start; });
@@ -360,6 +426,7 @@ index 0000000..ccd46d7
 +
 +  state = Commander::STATE_OFFBOARD;
 +  wait_for([this] { return button("Start Mission")->isEnabled(); });
++  EXPECT_EQ(panel->firstStatus(), "px4_201 status: OFFBOARD");
 +  click("Start Mission");
 +  wait_for([this] { return commands.size() == 3; });
 +  EXPECT_TRUE(commands.back().mission_start);

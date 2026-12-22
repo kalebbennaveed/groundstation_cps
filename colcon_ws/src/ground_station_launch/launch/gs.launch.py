@@ -20,7 +20,7 @@ import math
 
 def generate_launch_description():
     
-    robot_01_name = "px4_100"
+    robot_01_name = "px4_201"
     robot_02_name = "px4_101"
     robot_03_name = "px4_102"
 

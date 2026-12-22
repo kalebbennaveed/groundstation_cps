@@ -41,7 +41,7 @@ class DPCBFNode(Node):
         def parameter(name, default):
             return self.declare_parameter(name, default,
                 ParameterDescriptor(read_only=True, description='Startup configuration')).value
-        defaults = dict(vehicle_namespace='/px4_100',
+        defaults = dict(vehicle_namespace='/px4_201',
             publish_offboard_mode=False, state_timeout=.15,
             max_compute_time=.05, max_event_lateness=.005, yaw_enu=0., frame_id='map',
             log_directory='/tmp/dpcbf_runs', record_rollouts=True,

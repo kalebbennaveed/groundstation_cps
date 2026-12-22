@@ -18,4 +18,4 @@ services:
       goal_count:=${GOAL_COUNT:-6}
       minimum_mission_duration:=${MINIMUM_MISSION_DURATION:-75.0}
       seed:=${SEED:-7}
-      vehicle_namespace:=${VEHICLE_NAMESPACE:-/px4_100}'
+      vehicle_namespace:=${VEHICLE_NAMESPACE:-/px4_201}'
